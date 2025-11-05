@@ -1,0 +1,14 @@
+{
+  "name": "kkoin-bot-server",
+  "version": "1.0.0",
+  "description": "Telegram bot server for KKoin Tube Mini App",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js"
+  },
+  "dependencies": {
+    "express": "^4.19.2",
+    "telegraf": "^4.16.3"
+  }
+}
