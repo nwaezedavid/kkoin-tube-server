@@ -1,40 +1,70 @@
-// This is the Node.js server code you will deploy to Render.
-// It uses the 'telegraf' library, which is excellent for Telegram bots.
-
+import express from 'express';
 import { Telegraf, Markup } from 'telegraf';
-import express from 'express'; // Telegraf uses Express under the hood
+import 'dotenv/config'; // Use this if you are developing locally with a .env file
 
-// --- 1. GET YOUR ENVIRONMENT VARIABLES ---
-// We read these from Render's "Environment" tab so they stay secret.
+// --- 1. SET UP YOUR CONSTANTS ---
+// These MUST be set in your Render Environment Variables
+
+// Your bot token from @BotFather
 const BOT_TOKEN = process.env.BOT_TOKEN;
+
+// The URL of your hosted Mini App (e.g., https://nwaezedavid.github.io/KKoin-Tube/)
 const MINI_APP_URL = process.env.MINI_APP_URL;
+
+// The URL of your Telegram Channel (https://t.me/kkoinearner)
 const CHANNEL_URL = process.env.CHANNEL_URL;
-const PORT = process.env.PORT || 3000;
-// Render automatically provides this URL for your deployed service.
+
+// The URL of your Render server (e.g., "https://kkoin-tube-server.onrender.com")
+// Render automatically provides this as an environment variable
 const RENDER_EXTERNAL_URL = process.env.RENDER_EXTERNAL_URL;
 
-if (!BOT_TOKEN || !MINI_APP_URL || !CHANNEL_URL) {
-  console.error("Error: Missing one or more required environment variables (BOT_TOKEN, MINI_APP_URL, CHANNEL_URL).");
-  process.exit(1);
+// The port your server will listen on
+const PORT = process.env.PORT || 3000;
+
+// --- 2. VALIDATE CONSTANTS & INITIALIZE BOT ---
+if (!BOT_TOKEN) {
+  console.error('CRITICAL ERROR: BOT_TOKEN is not defined. Please set it in your Render environment variables.');
+  process.exit(1); // Exit if no token
+}
+if (!MINI_APP_URL) {
+  console.error('CRITICAL ERROR: MINI_APP_URL is not defined. Please set it in your Render environment variables.');
+  process.exit(1); // Exit if no app URL
+}
+if (!CHANNEL_URL) {
+  console.warn('Warning: CHANNEL_URL is not defined.');
 }
 
-// --- 2. CONFIGURE THE BOT ---
-const bot = new Telegraf(BOT_TOKEN);
-const app = express(); // Create an express app
-
-// The path Telegram will send updates to. Must be secret.
-const webhookPath = `/telegraf/${bot.secretPathComponent()}`;
+// A secret path for your webhook to prevent random bots from hitting it
+const webhookPath = `/telegraf/${BOT_TOKEN.slice(0, 10)}`;
 const webhookUrl = `${RENDER_EXTERNAL_URL}${webhookPath}`;
 
-// --- 3. DEFINE THE /START COMMAND ---
+const bot = new Telegraf(BOT_TOKEN);
+const app = express();
+
+// --- 3. DEFINE THE /START COMMAND (WITH REFERRAL LOGIC) ---
 // This is what runs when a user types /start
 bot.start((ctx) => {
   const welcomeMessage = `Welcome to KKoin Tube! 💸\n\nThe official bot for earning Kkoin rewards by watching short video ads.`;
+  
+  // --- FIX: Check for a referral code (Deep Link payload) ---
+  // This captures the ID from links like: t.me/YourBot?start=REFERRER_ID
+  const referrerId = ctx.startPayload;
+  let miniAppUrl = MINI_APP_URL;
+
+  if (referrerId) {
+    // If a referrerId exists, append it to the Mini App URL
+    console.log(`Referral link used. Referrer ID: ${referrerId}`);
+    // This creates: https://.../KKoin-Tube/?startapp=REFERRER_ID
+    miniAppUrl = `${MINI_APP_URL}?startapp=${referrerId}`;
+  } else {
+    console.log("Standard /start command, no referral ID.");
+  }
+  // --- End Fix ---
 
   // These are the "Inline Keyboard" buttons you wanted.
   const keyboard = Markup.inlineKeyboard([
-    // Button 1: Starts the Mini App
-    [Markup.button.webApp('🚀 Start Earning', MINI_APP_URL)],
+    // Button 1: Starts the Mini App (now with referral code if present)
+    [Markup.button.webApp('🚀 Start Earning', miniAppUrl)],
     
     // Button 2: Links to your Channel
     [Markup.button.url('🔔 Join Channel', CHANNEL_URL)]
@@ -45,24 +75,23 @@ bot.start((ctx) => {
 });
 
 // --- 4. CONFIGURE THE WEBHOOK SERVER ---
-// Set the bot to use the webhook
-bot.telegram.setWebhook(webhookUrl)
-  .then(() => {
-    console.log(`Webhook set successfully to: ${webhookUrl}`);
-  })
-  .catch((error) => {
-    console.error("Error setting webhook:", error);
-  });
+// We use express to handle the webhook from Telegraf
+// This line tells Telegram to send all updates (like /start) to this server
+app.use(await bot.createWebhook({ domain: RENDER_EXTERNAL_URL }));
 
-// Handle Telegram updates on the secret path
-app.use(bot.webhookCallback(webhookPath));
-
-// A simple "health check" route for Render to know the server is alive
-app.get('/', (req, res) => {
-  res.send('Hello! This is the KKoin Tube Bot Server.');
+// Health check endpoint for Render to make sure it's alive
+app.get('/health', (req, res) => {
+  res.status(200).send('Bot is healthy and running!');
 });
 
 // Start the server
-app.listen(PORT, () => {
+app.listen(PORT, async () => {
   console.log(`Bot server listening on port ${PORT}`);
+  // Set the webhook AFTER the server is listening
+  try {
+    await bot.telegram.setWebhook(webhookUrl);
+    console.log(`Webhook set successfully to: ${webhookUrl}`);
+  } catch (err) {
+    console.error('Error setting webhook:', err);
+  }
 });
